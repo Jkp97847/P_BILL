@@ -1,5 +1,6 @@
-import React, { createContext, useContext, useState, useEffect, useMemo } from 'react';
+import React, { createContext, useContext, useState, useEffect } from 'react';
 import { useAuth } from '../../context/AuthContext';
+import { triggerA4Print } from '../../utils/printA4Helper';
 import {
   fetchShopSettingsFromCloud,
   saveShopSettingsToCloud,
@@ -106,43 +107,35 @@ export function RechargeProvider({ children }) {
 
   const [settings, setSettings] = useState(() => getInitialSettings());
 
-  // Reload settings and transactions if active seller changes + Background Supabase Sync
-  useEffect(() => {
-    let isMounted = true;
-    const initialSettings = getInitialSettings();
-    setSettings(initialSettings);
+  const deletedStorageKey = `recharge_deleted_bills_${activeUserId}`;
 
-    (async () => {
-      try {
-        const [cloudSettings, cloudBills] = await Promise.all([
-          fetchShopSettingsFromCloud(activeUserId, 'recharge'),
-          fetchRechargeBillsFromCloud(activeUserId)
-        ]);
-
-        if (!isMounted) return;
-
-        if (cloudSettings) {
-          setSettings(prev => ({ ...prev, ...cloudSettings }));
-        } else if (initialSettings && initialSettings.shopName) {
-          saveShopSettingsToCloud(activeUserId, 'recharge', initialSettings);
-        }
-
-        if (cloudBills && cloudBills.length > 0) {
-          setTransactions(cloudBills);
-        }
-      } catch (err) {
-        console.warn('Supabase Recharge sync warning:', err);
+  const loadDeletedTxnSet = () => {
+    try {
+      const raw = localStorage.getItem(deletedStorageKey);
+      if (raw) {
+        const arr = JSON.parse(raw);
+        if (Array.isArray(arr)) return new Set(arr.map(String));
       }
-    })();
+    } catch {
+      // ignore
+    }
+    return new Set();
+  };
 
-    return () => { isMounted = false; };
-  }, [activeUserId]);
+  const addDeletedTxnTombstone = (id) => {
+    try {
+      const set = loadDeletedTxnSet();
+      if (id) set.add(String(id));
+      localStorage.setItem(deletedStorageKey, JSON.stringify(Array.from(set)));
+    } catch {
+      // ignore
+    }
+  };
 
-  // Load transactions for effective seller
-  const [transactions, setTransactions] = useState(() => {
+  const getInitialTransactions = () => {
     try {
       const saved = localStorage.getItem(storageKeyBills);
-      if (saved) {
+      if (saved !== null) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed)) return parsed;
       }
@@ -150,7 +143,10 @@ export function RechargeProvider({ children }) {
       // ignore
     }
 
-    // Default sample transaction if empty
+    const isDemo = activeUserId === 'seller_demo' || activeUserId === 'seller1' || effectiveSeller?.username === 'seller1';
+    if (!isDemo) return [];
+
+    // Default sample transaction on true first-time boot for demo
     return [
       {
         id: 'TXN-JVVNL-' + Date.now().toString(36).toUpperCase(),
@@ -170,23 +166,76 @@ export function RechargeProvider({ children }) {
         sellerShop: effectiveSeller?.profile?.shopName || 'स्मार्ट रिचार्ज & ई-मित्र केंद्र'
       }
     ];
-  });
+  };
 
-  // Reload transactions when active user changes
+  // Load transactions for effective seller
+  const [transactions, setTransactions] = useState(() => getInitialTransactions());
+
+  // Reload settings and transactions if active seller changes + Background Supabase Sync
   useEffect(() => {
-    try {
-      const saved = localStorage.getItem(storageKeyBills);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) {
-          setTransactions(parsed);
-          return;
+    let isMounted = true;
+    const initialSettings = getInitialSettings();
+    const initialTxns = getInitialTransactions();
+    setSettings(initialSettings);
+    setTransactions(initialTxns);
+
+    (async () => {
+      try {
+        const [cloudSettings, cloudBills] = await Promise.all([
+          fetchShopSettingsFromCloud(activeUserId, 'recharge'),
+          fetchRechargeBillsFromCloud(activeUserId)
+        ]);
+
+        if (!isMounted) return;
+
+        if (cloudSettings) {
+          setSettings(prev => ({ ...prev, ...cloudSettings }));
+        } else if (initialSettings && initialSettings.shopName) {
+          saveShopSettingsToCloud(activeUserId, 'recharge', initialSettings);
         }
+
+        if (cloudBills && cloudBills.length > 0) {
+          const deletedSet = loadDeletedTxnSet();
+          cloudBills.forEach(cb => {
+            if (deletedSet.has(String(cb.id))) {
+              deleteRechargeBillFromCloud(cb.id);
+            }
+          });
+          setTransactions(prev => {
+            const byId = new Map();
+            (prev || []).forEach(item => {
+              if (item && item.id && !deletedSet.has(String(item.id))) {
+                byId.set(String(item.id), item);
+              }
+            });
+            cloudBills.forEach(cb => {
+              if (!cb || !cb.id || deletedSet.has(String(cb.id))) return;
+              const existing = byId.get(String(cb.id));
+              if (!existing) {
+                byId.set(String(cb.id), cb);
+              } else {
+                const localTime = Date.parse(existing.updatedAt || existing.createdAt || 0) || 0;
+                const cloudTime = Date.parse(cb.updatedAt || cb.createdAt || 0) || 0;
+                if (cloudTime > localTime) {
+                  byId.set(String(cb.id), cb);
+                }
+              }
+            });
+            return Array.from(byId.values()).sort((a, b) => {
+              const ta = Date.parse(a.createdAt || a.billDate || 0) || 0;
+              const tb = Date.parse(b.createdAt || b.billDate || 0) || 0;
+              return tb - ta;
+            });
+          });
+        } else if (initialTxns && initialTxns.length > 0) {
+          bulkSyncRechargeBillsToCloud(activeUserId, initialTxns);
+        }
+      } catch (err) {
+        console.warn('Supabase Recharge sync warning:', err);
       }
-      setTransactions([]);
-    } catch {
-      setTransactions([]);
-    }
+    })();
+
+    return () => { isMounted = false; };
   }, [activeUserId]);
 
   // Save transactions to localStorage
@@ -248,10 +297,14 @@ export function RechargeProvider({ children }) {
   };
 
   const updateTransaction = (updatedTxn) => {
-    setTransactions(prev => prev.map(t => (t.id === updatedTxn.id ? updatedTxn : t)));
-    saveRechargeBillToCloud(activeUserId, updatedTxn);
+    const stamped = {
+      ...updatedTxn,
+      updatedAt: new Date().toISOString()
+    };
+    setTransactions(prev => prev.map(t => (t.id === stamped.id ? stamped : t)));
+    saveRechargeBillToCloud(activeUserId, stamped);
     setEditingTransaction(null);
-    return updatedTxn;
+    return stamped;
   };
 
   // Delete transaction (Strict Stack Order)
@@ -259,6 +312,7 @@ export function RechargeProvider({ children }) {
     if (transactions.length > 0 && transactions[0].id !== id) {
       throw new Error(`⚠️ केवल सबसे अंतिम रसीद (#${transactions[0].id}) ही हटाई जा सकती है! बीच के रिकॉर्ड हटाना प्रतिबंधित है। आप आवश्यकतानुसार रसीद को एडिट/अपडेट कर सकते हैं।`);
     }
+    addDeletedTxnTombstone(id);
     setTransactions(prev => prev.filter(t => t.id !== id));
     deleteRechargeBillFromCloud(id);
     if (editingTransaction && editingTransaction.id === id) {
@@ -271,14 +325,22 @@ export function RechargeProvider({ children }) {
     setTransactions([]);
   };
 
-  // Print slip state
+  // Print slip states (Single & Multi-Slip A4 Auto-Fit)
   const [activePrintSlip, setActivePrintSlip] = useState(null);
+  const [activePrintSlips, setActivePrintSlips] = useState([]);
 
   const printSlip = (bill) => {
+    if (!bill) return;
+    setActivePrintSlips([]);
     setActivePrintSlip(bill);
-    setTimeout(() => {
-      window.print();
-    }, 150);
+    triggerA4Print('#recharge-print-container', '.recharge-slip-wrapper', 180);
+  };
+
+  const printMultipleSlips = (billsList) => {
+    if (!billsList || billsList.length === 0) return;
+    setActivePrintSlip(null);
+    setActivePrintSlips(billsList);
+    triggerA4Print('#recharge-print-container', '.recharge-slip-wrapper', 250);
   };
 
   // Backup Export (.json)
@@ -365,6 +427,11 @@ export function RechargeProvider({ children }) {
       }
 
       if (Array.isArray(newTransactions)) {
+        try {
+          localStorage.removeItem(deletedStorageKey);
+        } catch {
+          // ignore
+        }
         setTransactions(newTransactions);
         try {
           localStorage.setItem(storageKeyBills, JSON.stringify(newTransactions));
@@ -398,7 +465,9 @@ export function RechargeProvider({ children }) {
         clearAllTransactions,
         activePrintSlip,
         setActivePrintSlip,
+        activePrintSlips,
         printSlip,
+        printMultipleSlips,
         exportUserData,
         exportData: exportUserData,
         importUserData,

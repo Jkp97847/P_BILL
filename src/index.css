@@ -78,8 +78,9 @@
     background-color: #ffffff !important;
   }
 
-  /* Bill Print Layout: Fits comfortably on 1 A4 Page if <=10 items, flows cleanly to Page 2+ if >10 items */
-  #printable-bill {
+  /* Bill Print Layout: Fits comfortably on 1 A4 Page when content fits, flows cleanly to Page 2+ if genuinely large */
+  #printable-bill,
+  #printable-purchase-container {
     display: block !important;
     width: 100% !important;
     max-width: 100% !important;
@@ -95,64 +96,98 @@
     line-height: 1.25 !important;
   }
 
+  /* Keep multi-column grids side-by-side at A4 portrait width (~748px < md:768px) */
+  #printable-bill .md\:grid-cols-2,
+  #printable-purchase-container .md\:grid-cols-2 {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+  #printable-bill .md\:grid-cols-12,
+  #printable-purchase-container .md\:grid-cols-12 {
+    grid-template-columns: repeat(12, minmax(0, 1fr)) !important;
+  }
+  #printable-bill .md\:col-span-7 {
+    grid-column: span 7 / span 7 !important;
+  }
+  #printable-bill .md\:col-span-5 {
+    grid-column: span 5 / span 5 !important;
+  }
+  #printable-bill .md\:col-span-12 {
+    grid-column: span 12 / span 12 !important;
+  }
+
   /* Tighten section vertical spacing inside bill for exact A4 1-page fit */
   #printable-bill .mb-3,
-  #printable-bill .my-3 {
+  #printable-bill .my-3,
+  #printable-purchase-container .mb-3,
+  #printable-purchase-container .my-3 {
     margin-bottom: 3px !important;
     margin-top: 3px !important;
   }
   #printable-bill .mb-2,
-  #printable-bill .my-2 {
+  #printable-bill .my-2,
+  #printable-purchase-container .mb-2,
+  #printable-purchase-container .my-2 {
     margin-bottom: 2px !important;
     margin-top: 2px !important;
   }
   #printable-bill .p-4,
-  #printable-bill .p-3 {
+  #printable-bill .p-3,
+  #printable-purchase-container .p-4,
+  #printable-purchase-container .p-3 {
     padding: 4px 6px !important;
   }
 
   /* Table styling allowing multi-page flow with header repetition */
-  #printable-bill table {
+  #printable-bill table,
+  #printable-purchase-container table {
     border-collapse: collapse !important;
     width: 100% !important;
     page-break-inside: auto !important;
     break-inside: auto !important;
   }
 
-  #printable-bill thead {
+  #printable-bill thead,
+  #printable-purchase-container thead {
     display: table-header-group !important;
   }
 
   #printable-bill thead tr,
-  #printable-bill thead th {
+  #printable-bill thead th,
+  #printable-purchase-container thead tr,
+  #printable-purchase-container thead th {
     page-break-inside: avoid !important;
     break-inside: avoid !important;
     padding-top: 2.5px !important;
     padding-bottom: 2.5px !important;
   }
 
-  #printable-bill tbody tr {
+  #printable-bill tbody tr,
+  #printable-purchase-container tbody tr {
     page-break-inside: avoid !important;
     break-inside: avoid !important;
   }
 
-  #printable-bill tbody td {
+  #printable-bill tbody td,
+  #printable-purchase-container tbody td {
     padding-top: 2px !important;
     padding-bottom: 2px !important;
   }
 
-  #printable-bill tfoot {
+  #printable-bill tfoot,
+  #printable-purchase-container tfoot {
     display: table-row-group !important;
     page-break-inside: avoid !important;
     break-inside: avoid !important;
   }
 
-  #printable-bill tfoot tr {
+  #printable-bill tfoot tr,
+  #printable-purchase-container tfoot tr {
     page-break-inside: avoid !important;
     break-inside: avoid !important;
   }
 
-  #printable-bill tfoot td {
+  #printable-bill tfoot td,
+  #printable-purchase-container tfoot td {
     padding-top: 2.5px !important;
     padding-bottom: 2.5px !important;
   }
@@ -162,7 +197,8 @@
   #printable-bill .bill-summary,
   #printable-bill .bill-bank-qr,
   #printable-bill .bill-signatory,
-  #printable-bill .grid:has(.border-emerald-600) {
+  #printable-bill .grid:has(.border-emerald-600),
+  #printable-purchase-container .grid {
     page-break-inside: avoid !important;
     break-inside: avoid !important;
   }
@@ -211,6 +247,22 @@
     background-color: #ffffff !important;
   }
 
+  .recharge-slip-wrapper {
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+    box-shadow: none !important;
+  }
+
+  .recharge-slip-wrapper.recharge-a4-fit {
+    max-width: 190mm !important;
+    width: 100% !important;
+    padding: 12px 16px !important;
+  }
+
+  .recharge-slip-wrapper .sm\:flex-row {
+    flex-direction: row !important;
+  }
+
   /* Multi Bill Print Container and Page Breaks */
   .multi-bill-print-container {
     width: 100% !important;
@@ -221,6 +273,8 @@
   .printable-bill-wrapper.bill-page-break {
     page-break-after: always !important;
     break-after: page !important;
+    page-break-inside: auto !important;
+    break-inside: auto !important;
   }
 
   .printable-bill-wrapper:last-child {

@@ -308,6 +308,7 @@ export default function ReportTab() {
     if (deleteConfirm.type === 'bill') {
       try {
         deleteSaleBill(deleteConfirm.id);
+        setSelectedBillIds(prev => prev.filter(id => id !== deleteConfirm.id));
         setNotification({
           type: 'success',
           message: `जीएसटी बिल #${deleteConfirm.label} सफलतापूर्वक हटा दिया गया और बेचा गया स्टॉक इन्वेंट्री में वापस जुड़ गया!`
@@ -321,6 +322,7 @@ export default function ReportTab() {
     } else if (deleteConfirm.type === 'purchase') {
       try {
         deletePurchase(deleteConfirm.id);
+        setSelectedPurchaseIds(prev => prev.filter(id => id !== deleteConfirm.id));
         setNotification({
           type: 'success',
           message: `खरीद प्रविष्टि #${deleteConfirm.label} सफलतापूर्वक हटा दी गई और खरीदा गया स्टॉक इन्वेंट्री से घटा दिया गया!`
@@ -595,7 +597,7 @@ export default function ReportTab() {
             <button
               type="button"
               onClick={() => {
-                const toPrint = filteredBills.filter(b => selectedBillIds.includes(b.id));
+                const toPrint = sortedBills.filter(b => selectedBillIds.includes(b.id));
                 triggerPrintMultipleBills(toPrint);
               }}
               className="flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg shadow-sm transition-all cursor-pointer whitespace-nowrap"
@@ -611,7 +613,7 @@ export default function ReportTab() {
             <button
               type="button"
               onClick={() => {
-                const toPrint = filteredPurchases.filter(p => selectedPurchaseIds.includes(p.id));
+                const toPrint = sortedPurchases.filter(p => selectedPurchaseIds.includes(p.id));
                 triggerPrintMultiplePurchases(toPrint);
               }}
               className="flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg shadow-sm transition-all cursor-pointer whitespace-nowrap"

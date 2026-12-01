@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { useAuth } from '../../context/AuthContext';
+import { triggerA4Print } from '../../utils/printA4Helper';
 import {
   fetchShopSettingsFromCloud,
   saveShopSettingsToCloud,
@@ -230,6 +231,71 @@ export function BillingProvider({ children }) {
     }
   };
 
+const loadDeletedBillSet = (userId) => {
+  try {
+    const raw = localStorage.getItem(`billing_app_deleted_nongst_bills_${userId}`);
+    if (raw) {
+      const arr = JSON.parse(raw);
+      if (Array.isArray(arr)) return new Set(arr.map(String));
+    }
+  } catch {
+    // ignore
+  }
+  return new Set();
+};
+
+const addDeletedBillTombstone = (userId, billId) => {
+  try {
+    const set = loadDeletedBillSet(userId);
+    if (billId) set.add(String(billId));
+    localStorage.setItem(`billing_app_deleted_nongst_bills_${userId}`, JSON.stringify(Array.from(set)));
+  } catch {
+    // ignore
+  }
+};
+
+const clearDeletedBillTombstones = (userId) => {
+  try {
+    localStorage.removeItem(`billing_app_deleted_nongst_bills_${userId}`);
+  } catch {
+    // ignore
+  }
+};
+
+const mergeCloudAndLocalBills = (localList, cloudList, deletedSet) => {
+  const safeLocal = Array.isArray(localList) ? localList : [];
+  const safeCloud = Array.isArray(cloudList) ? cloudList : [];
+  const byId = new Map();
+
+  safeLocal.forEach(b => {
+    if (!b || !b.id) return;
+    if (deletedSet.has(String(b.id))) return;
+    byId.set(String(b.id), b);
+  });
+
+  safeCloud.forEach(cb => {
+    if (!cb || !cb.id) return;
+    const cid = String(cb.id);
+    if (deletedSet.has(cid)) return;
+    const existing = byId.get(cid);
+    if (!existing) {
+      byId.set(cid, cb);
+    } else {
+      const localTime = Date.parse(existing.updatedAt || existing.createdAt || 0) || 0;
+      const cloudTime = Date.parse(cb.updatedAt || cb.createdAt || 0) || 0;
+      if (cloudTime > localTime) {
+        byId.set(cid, cb);
+      }
+    }
+  });
+
+  return Array.from(byId.values()).sort((a, b) => {
+    const ta = Date.parse(a.createdAt || a.date || 0) || 0;
+    const tb = Date.parse(b.createdAt || b.date || 0) || 0;
+    return tb - ta;
+  });
+};
+
   // Helper: get initial bills for a user with cross-key recovery and fallback
   const getInitialBillsForUser = (userId, userObj) => {
     try {
@@ -248,12 +314,14 @@ export function BillingProvider({ children }) {
         ] : [])
       ];
 
+      let foundExplicitStorageKey = false;
       const collectedBills = [];
       const seenBillKeys = new Set();
 
       for (const k of keysToCheck) {
         const raw = localStorage.getItem(k);
-        if (raw) {
+        if (raw !== null) {
+          foundExplicitStorageKey = true;
           try {
             const parsed = JSON.parse(raw);
             if (Array.isArray(parsed) && parsed.length > 0) {
@@ -273,11 +341,11 @@ export function BillingProvider({ children }) {
         }
       }
 
-      if (collectedBills.length > 0) {
+      if (collectedBills.length > 0 || foundExplicitStorageKey) {
         return collectedBills;
       }
 
-      // If demo seller seller1 and no bills found anywhere in storage, return full default sample bills
+      // If demo seller seller1 and NO bills storage key exists yet, return default sample bills
       if (isDemo) {
         return DEFAULT_SELLER1_NON_GST_BILLS;
       }
@@ -343,8 +411,17 @@ export function BillingProvider({ children }) {
         }
 
         if (cloudBills && cloudBills.length > 0) {
-          setBills(cloudBills);
-          setActivePrintBill(cloudBills[0]);
+          const deletedSet = loadDeletedBillSet(activeUserId);
+          cloudBills.forEach(cb => {
+            if (deletedSet.has(String(cb.id))) {
+              deleteNonGstBillFromCloud(cb.id);
+            }
+          });
+          setBills(prev => {
+            const merged = mergeCloudAndLocalBills(prev, cloudBills, deletedSet);
+            setActivePrintBill(merged[0] || null);
+            return merged;
+          });
         } else if (userBills && userBills.length > 0) {
           bulkSyncNonGstBillsToCloud(activeUserId, userBills);
         }
@@ -482,6 +559,7 @@ export function BillingProvider({ children }) {
       throw new Error(`⚠️ केवल सबसे अंतिम बिल (#${bills[0].billNo || bills[0].id}) ही हटाया जा सकता है! बीच के बिल हटाना प्रतिबंधित है। आप आवश्यकतानुसार बिल को एडिट कर सकते हैं।`);
     }
 
+    addDeletedBillTombstone(activeUserId, id);
     setBills(prev => prev.filter(b => b.id !== id));
     deleteNonGstBillFromCloud(id);
 
@@ -514,16 +592,14 @@ export function BillingProvider({ children }) {
 
   const [printDocument, setPrintDocument] = useState(null);
 
-  // Trigger Print for a Bill
+  // Trigger Print for a Bill (A4 Auto-Fit)
   const triggerPrint = (bill) => {
     setActivePrintBill(bill);
     setPrintDocument({ type: 'bill', bill });
-    setTimeout(() => {
-      window.print();
-    }, 250);
+    triggerA4Print('#print-container', '#printable-bill', 220);
   };
 
-  // Trigger Print for Multiple Selected Bills
+  // Trigger Print for Multiple Selected Bills (A4 Auto-Fit)
   const triggerPrintMultipleBills = (billsList) => {
     if (!billsList || billsList.length === 0) return;
     setActivePrintBill(null);
@@ -531,9 +607,7 @@ export function BillingProvider({ children }) {
       type: 'multi_bill',
       bills: billsList
     });
-    setTimeout(() => {
-      window.print();
-    }, 250);
+    triggerA4Print('#print-container', '#printable-bill', 250);
   };
 
   // Trigger Print for Report (All bills or Financial Year)
@@ -632,6 +706,7 @@ export function BillingProvider({ children }) {
       }
 
       if (Array.isArray(parsed.bills)) {
+        clearDeletedBillTombstones(activeUserId);
         setBills(parsed.bills);
       }
 

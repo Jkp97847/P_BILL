@@ -11,7 +11,9 @@ import {
   RotateCcw, 
   CheckCircle2, 
   AlertCircle,
-  Edit3
+  Edit3,
+  Check,
+  X
 } from 'lucide-react';
 import { formatMobileInput } from '../../../utils/validation';
 
@@ -72,6 +74,9 @@ export default function RechargeGenerateTab() {
   });
 
   const [notification, setNotification] = useState(null);
+  const [showConfirmModal, setShowConfirmModal] = useState(false);
+  const [pendingTxnData, setPendingTxnData] = useState(null);
+  const [shouldPrintAfterSave, setShouldPrintAfterSave] = useState(false);
 
   // Sync form data if editing an existing transaction
   useEffect(() => {
@@ -100,8 +105,8 @@ export default function RechargeGenerateTab() {
     setFormData(prev => ({
       ...prev,
       subDivision: firstOp.defaultSub || '',
-      consumerNo: '',
-      customerName: ''
+      consumerNo: editingTransaction ? prev.consumerNo : '',
+      customerName: editingTransaction ? prev.customerName : ''
     }));
   };
 
@@ -168,92 +173,70 @@ export default function RechargeGenerateTab() {
     return true;
   };
 
+  const buildTransactionPayload = () => {
+    return {
+      ...(editingTransaction ? editingTransaction : {}),
+      serviceType,
+      operatorName: selectedOperator.name,
+      operatorLogo: selectedOperator.logo,
+      consumerNo: formData.consumerNo.trim(),
+      customerName: formData.customerName.trim() || formData.consumerNo.trim(),
+      billDate: formData.billDate,
+      billAmount: billAmountNum,
+      conveFee: conveFeeNum,
+      totalAmount: totalAmountNum,
+      subDivision: formData.subDivision.trim(),
+      notes: formData.notes.trim()
+    };
+  };
+
   const handleSaveBill = () => {
     if (!validateForm()) return;
+    setPendingTxnData(buildTransactionPayload());
+    setShouldPrintAfterSave(false);
+    setShowConfirmModal(true);
+  };
+
+  const handlePrintSlip = () => {
+    if (!validateForm()) return;
+    setPendingTxnData(buildTransactionPayload());
+    setShouldPrintAfterSave(true);
+    setShowConfirmModal(true);
+  };
+
+  const confirmAndExecuteSave = () => {
+    if (!pendingTxnData) return;
 
     if (editingTransaction) {
-      const updated = updateTransaction({
-        ...editingTransaction,
-        serviceType,
-        operatorName: selectedOperator.name,
-        operatorLogo: selectedOperator.logo,
-        consumerNo: formData.consumerNo.trim(),
-        customerName: formData.customerName.trim() || formData.consumerNo.trim(),
-        billDate: formData.billDate,
-        billAmount: billAmountNum,
-        conveFee: conveFeeNum,
-        totalAmount: totalAmountNum,
-        subDivision: formData.subDivision.trim(),
-        notes: formData.notes.trim()
-      });
+      const updated = updateTransaction(pendingTxnData);
+      setShowConfirmModal(false);
+      setPendingTxnData(null);
 
       setNotification({
         type: 'success',
         message: `✅ रसीद #${updated.id} सफलतापूर्वक अपडेट हो गई!`
       });
       setTimeout(() => setNotification(null), 5000);
+
+      if (shouldPrintAfterSave) {
+        printSlip(updated);
+      }
       return;
     }
 
-    const saved = addTransaction({
-      serviceType,
-      operatorName: selectedOperator.name,
-      operatorLogo: selectedOperator.logo,
-      consumerNo: formData.consumerNo.trim(),
-      customerName: formData.customerName.trim() || formData.consumerNo.trim(),
-      billDate: formData.billDate,
-      billAmount: billAmountNum,
-      conveFee: conveFeeNum,
-      totalAmount: totalAmountNum,
-      subDivision: formData.subDivision.trim(),
-      notes: formData.notes.trim()
-    });
+    const saved = addTransaction(pendingTxnData);
+    setShowConfirmModal(false);
+    setPendingTxnData(null);
 
     setNotification({
       type: 'success',
       message: `✅ रसीद #${saved.id} सफलतापूर्वक सुरक्षित हो गई!`
     });
     setTimeout(() => setNotification(null), 5000);
-  };
 
-  const handlePrintSlip = () => {
-    if (!validateForm()) return;
-
-    if (editingTransaction) {
-      const updated = updateTransaction({
-        ...editingTransaction,
-        serviceType,
-        operatorName: selectedOperator.name,
-        operatorLogo: selectedOperator.logo,
-        consumerNo: formData.consumerNo.trim(),
-        customerName: formData.customerName.trim() || formData.consumerNo.trim(),
-        billDate: formData.billDate,
-        billAmount: billAmountNum,
-        conveFee: conveFeeNum,
-        totalAmount: totalAmountNum,
-        subDivision: formData.subDivision.trim(),
-        notes: formData.notes.trim()
-      });
-
-      printSlip(updated);
-      return;
+    if (shouldPrintAfterSave) {
+      printSlip(saved);
     }
-
-    const saved = addTransaction({
-      serviceType,
-      operatorName: selectedOperator.name,
-      operatorLogo: selectedOperator.logo,
-      consumerNo: formData.consumerNo.trim(),
-      customerName: formData.customerName.trim() || formData.consumerNo.trim(),
-      billDate: formData.billDate,
-      billAmount: billAmountNum,
-      conveFee: conveFeeNum,
-      totalAmount: totalAmountNum,
-      subDivision: formData.subDivision.trim(),
-      notes: formData.notes.trim()
-    });
-
-    printSlip(saved);
   };
 
   // Consumer field labels based on service
@@ -556,14 +539,25 @@ export default function RechargeGenerateTab() {
 
         {/* Right Preview (5 Cols) */}
         <div className="lg:col-span-5 bg-slate-100 rounded-2xl border border-slate-300 p-5 sticky top-24">
-          <div className="flex justify-between items-center mb-3">
+          <div className="flex justify-between items-center mb-3 gap-2">
             <h3 className="text-xs font-black uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
               <span>👁️</span>
               <span>लाइव रसीद प्रिव्यू (Live Preview)</span>
             </h3>
-            <span className="text-[10px] font-bold text-slate-500 bg-white px-2 py-0.5 rounded border border-slate-200">
-              {settings.paperSize === 'thermal58' ? '58mm Roll' : settings.paperSize === 'thermal80' ? '80mm Roll' : 'Standard A4'}
-            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => printSlip(previewBill)}
+                className="px-2.5 py-1 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-[10px] font-bold flex items-center gap-1 cursor-pointer"
+                title="बिना रिकॉर्ड बदले केवल प्रिव्यू प्रिंट करें"
+              >
+                <Printer className="w-3 h-3" />
+                <span>प्रिव्यू प्रिंट</span>
+              </button>
+              <span className="text-[10px] font-bold text-slate-500 bg-white px-2 py-0.5 rounded border border-slate-200">
+                {settings.paperSize === 'thermal58' ? '58mm Roll' : settings.paperSize === 'thermal80' ? '80mm Roll' : 'Standard A4'}
+              </span>
+            </div>
           </div>
 
           <div className="bg-slate-200/70 p-3 rounded-xl border border-slate-300/80 shadow-inner flex items-center justify-center">
@@ -571,6 +565,84 @@ export default function RechargeGenerateTab() {
           </div>
         </div>
       </div>
+
+      {/* Confirmation Modal before Save / Update */}
+      {showConfirmModal && pendingTxnData && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full shadow-2xl border border-slate-200 overflow-hidden">
+            <div className="bg-gradient-to-r from-blue-600 to-indigo-700 px-6 py-4 text-white flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <CheckCircle2 className="w-5 h-5 text-blue-200" />
+                <h3 className="font-extrabold text-base">
+                  {editingTransaction ? 'रसीद अपडेट की पुष्टि (Confirm Update)' : 'रसीद सुरक्षित करने की पुष्टि (Confirm Save)'}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowConfirmModal(false);
+                  setPendingTxnData(null);
+                }}
+                className="text-white/80 hover:text-white hover:bg-white/10 rounded-lg p-1 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-6 space-y-4">
+              <p className="text-sm font-semibold text-slate-800">
+                {editingTransaction
+                  ? `क्या आप वाकई रसीद #${editingTransaction.id} को नए विवरण के साथ अपडेट ${shouldPrintAfterSave ? 'और प्रिंट ' : ''}करना चाहते हैं?`
+                  : `क्या आप वाकई यह रसीद सुरक्षित ${shouldPrintAfterSave ? 'एवं प्रिंट ' : ''}करना चाहते हैं?`}
+              </p>
+
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-2 text-xs">
+                <div className="flex justify-between items-center py-0.5 border-b border-slate-200">
+                  <span className="text-slate-500 font-bold">ऑपरेटर / सेवा:</span>
+                  <span className="font-bold text-slate-900">{pendingTxnData.operatorName}</span>
+                </div>
+                <div className="flex justify-between items-center py-0.5 border-b border-slate-200">
+                  <span className="text-slate-500 font-bold">उपभोक्ता / नंबर:</span>
+                  <span className="font-mono font-bold text-blue-800">{pendingTxnData.consumerNo}</span>
+                </div>
+                <div className="flex justify-between items-center py-0.5 border-b border-slate-200">
+                  <span className="text-slate-500 font-bold">ग्राहक नाम:</span>
+                  <span className="font-bold text-slate-900">{pendingTxnData.customerName}</span>
+                </div>
+                <div className="flex justify-between items-center py-0.5 border-b border-slate-200">
+                  <span className="text-slate-500 font-bold">मूल बिल + सुविधा शुल्क:</span>
+                  <span className="font-mono text-slate-700">₹{pendingTxnData.billAmount.toFixed(2)} + ₹{pendingTxnData.conveFee.toFixed(2)}</span>
+                </div>
+                <div className="flex justify-between items-center pt-1 text-sm font-black">
+                  <span className="text-blue-950">कुल देय राशि:</span>
+                  <span className="font-mono text-emerald-700 text-base">₹{pendingTxnData.totalAmount.toFixed(2)}</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="bg-slate-100 px-6 py-3.5 border-t border-slate-200 flex items-center justify-end gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowConfirmModal(false);
+                  setPendingTxnData(null);
+                }}
+                className="px-4 py-2 border border-slate-300 text-slate-700 hover:bg-slate-200 rounded-xl font-bold text-xs cursor-pointer"
+              >
+                रद्द करें (Cancel)
+              </button>
+              <button
+                type="button"
+                onClick={confirmAndExecuteSave}
+                className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold text-xs shadow-md flex items-center gap-1.5 cursor-pointer"
+              >
+                <Check className="w-4 h-4" />
+                <span>{editingTransaction ? 'हाँ, अपडेट करें (Confirm Update)' : 'हाँ, सुरक्षित करें (Confirm)'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -9,8 +9,8 @@ import FirstTimeRechargeSetupModal from './components/FirstTimeRechargeSetupModa
 import { useNavigationHistory } from '../context/NavigationHistoryContext';
 
 function RechargeAppContent({ onBackToHub }) {
-  const { currentRoute, navigate } = useNavigationHistory();
-  const { activePrintSlip, settings, updateSettings, activeTab, setActiveTab } = useRecharge();
+  const { currentRoute } = useNavigationHistory();
+  const { activePrintSlip, activePrintSlips, settings, updateSettings, activeTab, setActiveTab } = useRecharge();
 
   // Sync route tab -> activeTab when browser Back/Forward is clicked
   React.useEffect(() => {
@@ -50,15 +50,27 @@ function RechargeAppContent({ onBackToHub }) {
 
       {/* Dedicated Print Container (rendered exclusively during window.print()) */}
       <div id="recharge-print-container" style={{ display: 'none' }}>
-        {activePrintSlip && (
-          <div className="p-4 flex items-center justify-center">
+        {activePrintSlips && activePrintSlips.length > 0 ? (
+          <div className="multi-bill-print-container">
+            {activePrintSlips.map((slip, index) => (
+              <div key={slip.id || index} className="printable-bill-wrapper bill-page-break p-2 flex items-center justify-center">
+                <RechargeReceiptSlip
+                  bill={slip}
+                  settings={settings}
+                  isPrintMode={true}
+                />
+              </div>
+            ))}
+          </div>
+        ) : activePrintSlip ? (
+          <div className="p-2 flex items-center justify-center">
             <RechargeReceiptSlip
               bill={activePrintSlip}
               settings={settings}
               isPrintMode={true}
             />
           </div>
-        )}
+        ) : null}
       </div>
     </div>
   );

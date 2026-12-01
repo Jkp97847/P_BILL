@@ -466,14 +466,18 @@ export async function fetchRechargeBillsFromCloud(sellerId) {
       .in('seller_id', ids)
       .order('created_at', { ascending: false });
     if (error) throw error;
-    if (!data || data.length === 0) return null;
+    if (!data) return null;
     return data.map(row => ({
       ...(row.bill_data || {}),
       id: row.id,
-      operator: row.operator || row.bill_data?.operator,
-      mobileOrAccount: row.mobile_or_account || row.bill_data?.mobileOrAccount,
-      amount: Number(row.amount) || row.bill_data?.amount || 0,
-      createdAt: row.created_at || row.bill_data?.createdAt
+      operatorName: row.bill_data?.operatorName || row.operator || '',
+      operator: row.operator || row.bill_data?.operatorName || row.bill_data?.operator,
+      consumerNo: row.bill_data?.consumerNo || row.mobile_or_account || '',
+      mobileOrAccount: row.mobile_or_account || row.bill_data?.consumerNo || row.bill_data?.mobileOrAccount,
+      billAmount: row.bill_data?.billAmount !== undefined ? Number(row.bill_data.billAmount) : (Number(row.amount) || 0),
+      amount: Number(row.amount) || row.bill_data?.totalAmount || row.bill_data?.amount || 0,
+      createdAt: row.created_at || row.bill_data?.createdAt,
+      updatedAt: row.bill_data?.updatedAt || row.updated_at || row.created_at
     }));
   }, null);
 }
@@ -485,12 +489,12 @@ export async function saveRechargeBillToCloud(sellerId, bill) {
     const row = {
       id: String(bill.id),
       seller_id: primaryId,
-      operator: bill.operator || bill.serviceName || '',
-      mobile_or_account: bill.mobile || bill.consumerNumber || bill.policyNumber || '',
-      amount: Number(bill.amount) || 0,
+      operator: bill.operatorName || bill.operator || bill.serviceName || '',
+      mobile_or_account: bill.consumerNo || bill.mobile || bill.consumerNumber || bill.policyNumber || '',
+      amount: Number(bill.totalAmount || bill.billAmount || bill.amount) || 0,
       bill_data: bill,
       created_at: bill.createdAt || new Date().toISOString(),
-      updated_at: new Date().toISOString()
+      updated_at: bill.updatedAt || new Date().toISOString()
     };
     const { error } = await supabase.from('recharge_bills').upsert(row, { onConflict: 'id' });
     if (error) throw error;
@@ -512,12 +516,12 @@ export async function bulkSyncRechargeBillsToCloud(sellerId, billsList) {
     const rows = billsList.map(b => ({
       id: String(b.id || `rec-${Date.now()}-${Math.random()}`),
       seller_id: primaryId,
-      operator: b.operator || b.serviceName || '',
-      mobile_or_account: b.mobile || b.consumerNumber || b.policyNumber || '',
-      amount: Number(b.amount) || 0,
+      operator: b.operatorName || b.operator || b.serviceName || '',
+      mobile_or_account: b.consumerNo || b.mobile || b.consumerNumber || b.policyNumber || '',
+      amount: Number(b.totalAmount || b.billAmount || b.amount) || 0,
       bill_data: b,
       created_at: b.createdAt || new Date().toISOString(),
-      updated_at: new Date().toISOString()
+      updated_at: b.updatedAt || new Date().toISOString()
     }));
     const { error } = await supabase.from('recharge_bills').upsert(rows, { onConflict: 'id' });
     if (error) throw error;

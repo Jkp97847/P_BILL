@@ -18,7 +18,8 @@ import {
   ArrowUp,
   ArrowDown,
   Edit3,
-  Lock
+  Lock,
+  AlertTriangle
 } from 'lucide-react';
 import { isDateInFinancialYear, getCurrentFinancialYear } from '../../../utils/financialYear';
 
@@ -27,12 +28,15 @@ export default function RechargeReportTab() {
     transactions, 
     deleteTransaction, 
     printSlip,
+    printMultipleSlips,
     exportUserData,
     importUserData,
     startEditingTransaction
   } = useRecharge();
 
   const [notification, setNotification] = useState(null);
+  const [selectedIds, setSelectedIds] = useState([]);
+  const [deleteConfirmTxn, setDeleteConfirmTxn] = useState(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [serviceFilter, setServiceFilter] = useState('all');
   const [dateFilter, setDateFilter] = useState('all'); // 'all' | 'today' | 'yesterday' | 'month' | 'fy'
@@ -400,6 +404,22 @@ export default function RechargeReportTab() {
             </button>
           )}
 
+          {/* Multi-Bill Print Selected Receipts */}
+          {selectedIds.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                const toPrint = sortedList.filter(t => selectedIds.includes(t.id));
+                printMultipleSlips(toPrint);
+              }}
+              className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all shadow-sm cursor-pointer"
+              title="चयनित सभी रसीदों को अलग-अलग पेज पर एक ही प्रिंट में निकालें"
+            >
+              <Printer className="w-3.5 h-3.5 text-white" />
+              <span>🖨️ चयनित रसीदें प्रिंट करें ({selectedIds.length})</span>
+            </button>
+          )}
+
           {/* Export CSV */}
           <button
             type="button"
@@ -445,7 +465,24 @@ export default function RechargeReportTab() {
           <table className="w-full text-left text-xs border-collapse">
             <thead>
               <tr className="bg-slate-50 border-b border-slate-200 text-slate-700 font-black uppercase tracking-wider select-none">
-                <th className="py-3 px-4 w-12 text-center">क्र.</th>
+                <th className="py-3 px-3 w-14 text-center">
+                  <div className="flex items-center justify-center gap-1.5">
+                    <input
+                      type="checkbox"
+                      checked={sortedList.length > 0 && sortedList.every(t => selectedIds.includes(t.id))}
+                      onChange={(e) => {
+                        if (e.target.checked) {
+                          setSelectedIds(sortedList.map(t => t.id));
+                        } else {
+                          setSelectedIds([]);
+                        }
+                      }}
+                      className="rounded text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                      title="सभी रसीदें चुनें / हटाएं"
+                    />
+                    <span>क्र.</span>
+                  </div>
+                </th>
                 <th 
                   onClick={() => handleSort('date')}
                   className="py-3 px-4 cursor-pointer hover:bg-slate-100 transition-colors"
@@ -527,8 +564,22 @@ export default function RechargeReportTab() {
 
                   return (
                     <tr key={t.id || index} className="hover:bg-slate-50/70 transition-colors">
-                      <td className="py-3 px-4 text-center font-bold text-slate-500 font-mono">
-                        {index + 1}
+                      <td className="py-3 px-3 text-center font-bold text-slate-500 font-mono">
+                        <div className="flex items-center justify-center gap-1.5">
+                          <input
+                            type="checkbox"
+                            checked={selectedIds.includes(t.id)}
+                            onChange={(e) => {
+                              if (e.target.checked) {
+                                setSelectedIds(prev => [...prev, t.id]);
+                              } else {
+                                setSelectedIds(prev => prev.filter(id => id !== t.id));
+                              }
+                            }}
+                            className="rounded text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                          />
+                          <span>{index + 1}</span>
+                        </div>
                       </td>
 
                       <td className="py-3 px-4">
@@ -598,28 +649,11 @@ export default function RechargeReportTab() {
                             <Edit3 className="w-3.5 h-3.5" />
                           </button>
 
-                          {/* Delete Button - Stack Order (Latest Only) */}
+                          {/* Delete Button - Stack Order (Latest Only) with Confirmation Modal */}
                           {isLatest ? (
                             <button
                               type="button"
-                              onClick={() => {
-                                if (window.confirm(`⚠️ क्या आप वाकई अंतिम रसीद #${t.id} को हटाना चाहते हैं?`)) {
-                                  try {
-                                    deleteTransaction(t.id);
-                                    setNotification({
-                                      type: 'success',
-                                      message: `रसीद #${t.id} सफलतापूर्वक हटाई गई!`
-                                    });
-                                    setTimeout(() => setNotification(null), 3000);
-                                  } catch (err) {
-                                    setNotification({
-                                      type: 'error',
-                                      message: err.message
-                                    });
-                                    setTimeout(() => setNotification(null), 5000);
-                                  }
-                                }
-                              }}
+                              onClick={() => setDeleteConfirmTxn(t)}
                               className="p-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 rounded-lg transition-colors cursor-pointer"
                               title="अंतिम रसीद हटाएं (Delete Latest Receipt)"
                             >
@@ -628,8 +662,14 @@ export default function RechargeReportTab() {
                           ) : (
                             <button
                               type="button"
-                              disabled
-                              className="p-1.5 bg-slate-100 text-slate-300 rounded-lg cursor-not-allowed border border-slate-200"
+                              onClick={() => {
+                                setNotification({
+                                  type: 'error',
+                                  message: `⚠️ केवल सबसे अंतिम रसीद (#${transactions[0]?.id || ''}) ही हटाई जा सकती है! बीच की रसीद हटाना प्रतिबंधित है। आवश्यकता होने पर आप रसीद को एडिट कर सकते हैं।`
+                                });
+                                setTimeout(() => setNotification(null), 5000);
+                              }}
+                              className="p-1.5 bg-slate-100 text-slate-300 hover:text-rose-500 rounded-lg cursor-not-allowed border border-slate-200"
                               title="⚠️ केवल सबसे अंतिम रसीद ही हटाई जा सकती है! स्टैक ऑर्डर के कारण बीच की रसीद हटाना प्रतिबंधित है।"
                             >
                               <Lock className="w-3.5 h-3.5" />
@@ -645,6 +685,56 @@ export default function RechargeReportTab() {
           </table>
         </div>
       </div>
+
+      {/* Explicit Delete Confirmation Modal */}
+      {deleteConfirmTxn && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl space-y-4 text-center">
+            <div className="w-12 h-12 bg-rose-100 text-rose-600 rounded-full flex items-center justify-center mx-auto">
+              <AlertTriangle className="w-6 h-6" />
+            </div>
+            <div>
+              <h4 className="text-base font-bold text-slate-900">क्या आप यह रसीद हटाना चाहते हैं?</h4>
+              <p className="text-xs text-slate-500 mt-1">
+                रसीद <span className="font-mono font-bold text-slate-800">#{deleteConfirmTxn.id}</span> ({deleteConfirmTxn.customerName} • ₹{Number(deleteConfirmTxn.totalAmount || deleteConfirmTxn.billAmount || 0).toFixed(2)}) हमेशा के लिए हट जाएगी।
+              </p>
+            </div>
+            <div className="flex justify-center gap-3 pt-1">
+              <button
+                type="button"
+                onClick={() => setDeleteConfirmTxn(null)}
+                className="px-4 py-2 text-xs font-bold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl cursor-pointer"
+              >
+                रद्द करें (Cancel)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  try {
+                    deleteTransaction(deleteConfirmTxn.id);
+                    setSelectedIds(prev => prev.filter(id => id !== deleteConfirmTxn.id));
+                    setNotification({
+                      type: 'success',
+                      message: `रसीद #${deleteConfirmTxn.id} सफलतापूर्वक हटाई गई!`
+                    });
+                    setTimeout(() => setNotification(null), 3500);
+                  } catch (err) {
+                    setNotification({
+                      type: 'error',
+                      message: err.message
+                    });
+                    setTimeout(() => setNotification(null), 5000);
+                  }
+                  setDeleteConfirmTxn(null);
+                }}
+                className="px-4 py-2 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-xl shadow-sm cursor-pointer"
+              >
+                हां, हटाएं (Delete)
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useMemo } from 'react';
 import { useAuth } from './AuthContext';
+import { triggerA4Print } from '../utils/printA4Helper';
 import {
   fetchShopSettingsFromCloud,
   saveShopSettingsToCloud,
@@ -148,6 +149,76 @@ const loadSellerBills = (id) => {
   return id === 'seller_demo' ? INITIAL_GST_BILLS : [];
 };
 
+const loadDeletedSet = (key) => {
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw) {
+      const arr = JSON.parse(raw);
+      if (Array.isArray(arr)) return new Set(arr.map(String));
+    }
+  } catch {
+    // ignore
+  }
+  return new Set();
+};
+
+const addDeletedTombstone = (key, ...ids) => {
+  try {
+    const set = loadDeletedSet(key);
+    ids.filter(Boolean).forEach(id => set.add(String(id)));
+    localStorage.setItem(key, JSON.stringify(Array.from(set)));
+  } catch {
+    // ignore
+  }
+};
+
+const clearDeletedTombstones = (key) => {
+  try {
+    localStorage.removeItem(key);
+  } catch {
+    // ignore
+  }
+};
+
+const mergeCloudAndLocalList = (localList, cloudList, deletedSet, getAltKey = null) => {
+  const safeLocal = Array.isArray(localList) ? localList : [];
+  const safeCloud = Array.isArray(cloudList) ? cloudList : [];
+  const byId = new Map();
+
+  // Seed with local list first (respecting tombstones)
+  safeLocal.forEach(item => {
+    if (!item || !item.id) return;
+    if (deletedSet.has(String(item.id)) || (getAltKey && getAltKey(item) && deletedSet.has(String(getAltKey(item))))) return;
+    byId.set(String(item.id), item);
+  });
+
+  // Merge cloud list: skip tombstones, only replace local if local doesn't exist or cloud is strictly newer
+  safeCloud.forEach(cloudItem => {
+    if (!cloudItem || !cloudItem.id) return;
+    const cid = String(cloudItem.id);
+    const alt = getAltKey ? getAltKey(cloudItem) : null;
+    if (deletedSet.has(cid) || (alt && deletedSet.has(String(alt)))) {
+      return;
+    }
+    const existing = byId.get(cid);
+    if (!existing) {
+      byId.set(cid, cloudItem);
+    } else {
+      const localTime = Date.parse(existing.updatedAt || existing.createdAt || 0) || 0;
+      const cloudTime = Date.parse(cloudItem.updatedAt || cloudItem.createdAt || 0) || 0;
+      if (cloudTime > localTime) {
+        byId.set(cid, cloudItem);
+      }
+    }
+  });
+
+  return Array.from(byId.values()).sort((a, b) => {
+    const ta = Date.parse(a.createdAt || a.date || 0) || 0;
+    const tb = Date.parse(b.createdAt || b.date || 0) || 0;
+    return tb - ta;
+  });
+};
+
 export function BillingProvider({ children }) {
   const { activeSeller, currentUser } = useAuth();
   const effectiveSeller = activeSeller || (currentUser?.role === 'seller' ? currentUser : null);
@@ -190,7 +261,7 @@ export function BillingProvider({ children }) {
     setEditingBill(null);
     setEditingPurchase(null);
 
-    // Background fetch from Supabase Cloud
+    // Background fetch from Supabase Cloud (safely respecting deleted tombstones & newer local updates)
     (async () => {
       try {
         const [cloudSettings, cloudInv, cloudPurchases, cloudBills] = await Promise.all([
@@ -202,6 +273,9 @@ export function BillingProvider({ children }) {
 
         if (!isMounted) return;
 
+        const deletedBillsSet = loadDeletedSet(`mobile_billing_deleted_gst_bills_${sellerId}`);
+        const deletedPurchasesSet = loadDeletedSet(`mobile_billing_deleted_gst_purchases_${sellerId}`);
+
         if (cloudSettings) {
           setSettings(prev => ({ ...prev, ...cloudSettings }));
         } else if (loadedSettings && loadedSettings.firmName) {
@@ -209,20 +283,33 @@ export function BillingProvider({ children }) {
         }
 
         if (cloudInv && cloudInv.length > 0) {
-          setInventory(cloudInv);
+          setInventory(prev => prev.length > 0 ? mergeCloudAndLocalList(prev, cloudInv, new Set(), i => i.itemNo) : cloudInv);
         } else if (loadedInventory && loadedInventory.length > 0) {
           bulkSyncGstInventoryToCloud(sellerId, loadedInventory);
         }
 
         if (cloudPurchases && cloudPurchases.length > 0) {
-          setPurchases(cloudPurchases);
+          cloudPurchases.forEach(cp => {
+            if (deletedPurchasesSet.has(String(cp.id)) || (cp.purchaseNo && deletedPurchasesSet.has(String(cp.purchaseNo)))) {
+              deleteGstPurchaseFromCloud(sellerId, cp.id, cp.purchaseNo);
+            }
+          });
+          setPurchases(prev => mergeCloudAndLocalList(prev, cloudPurchases, deletedPurchasesSet, p => p.purchaseNo));
         } else if (loadedPurchases && loadedPurchases.length > 0) {
           bulkSyncGstPurchasesToCloud(sellerId, loadedPurchases);
         }
 
         if (cloudBills && cloudBills.length > 0) {
-          setGstBills(cloudBills);
-          setActivePrintBill(cloudBills[0]);
+          cloudBills.forEach(cb => {
+            if (deletedBillsSet.has(String(cb.id))) {
+              deleteGstBillFromCloud(cb.id);
+            }
+          });
+          setGstBills(prev => {
+            const merged = mergeCloudAndLocalList(prev, cloudBills, deletedBillsSet);
+            if (merged.length > 0) setActivePrintBill(merged[0]);
+            return merged;
+          });
         } else if (loadedBills && loadedBills.length > 0) {
           bulkSyncGstBillsToCloud(sellerId, loadedBills);
         }
@@ -282,14 +369,12 @@ export function BillingProvider({ children }) {
     return `PUR-2026-${String(nextSeq).padStart(3, '0')}`;
   };
 
-  // Print helper for single bill
+  // Print helper for single bill (A4 Auto-Fit)
   const triggerPrint = (billData) => {
     if (!billData) return;
     setActivePrintBill(billData);
     setPrintDocument({ type: 'bill', data: billData });
-    setTimeout(() => {
-      window.print();
-    }, 150);
+    triggerA4Print('#print-container', '#printable-bill', 160);
   };
 
   // Print helper for full report list (sales or purchases)
@@ -324,7 +409,7 @@ export function BillingProvider({ children }) {
     }, 150);
   };
 
-  // Print helper for individual purchase invoice / voucher
+  // Print helper for individual purchase invoice / voucher (A4 Auto-Fit)
   const triggerPrintPurchase = (purchaseData) => {
     if (!purchaseData) return;
     setActivePrintBill(null);
@@ -332,12 +417,10 @@ export function BillingProvider({ children }) {
       type: 'purchase_invoice',
       data: purchaseData
     });
-    setTimeout(() => {
-      window.print();
-    }, 150);
+    triggerA4Print('#print-container', '#printable-purchase-container', 160);
   };
 
-  // Print multiple selected sale bills on separate pages in one print dialog
+  // Print multiple selected sale bills on separate pages in one print dialog (A4 Auto-Fit)
   const triggerPrintMultipleBills = (billsList) => {
     if (!billsList || billsList.length === 0) return;
     setActivePrintBill(null);
@@ -345,12 +428,10 @@ export function BillingProvider({ children }) {
       type: 'multi_bill',
       bills: billsList
     });
-    setTimeout(() => {
-      window.print();
-    }, 250);
+    triggerA4Print('#print-container', '#printable-bill', 250);
   };
 
-  // Print multiple selected purchase vouchers on separate pages in one print dialog
+  // Print multiple selected purchase vouchers on separate pages in one print dialog (A4 Auto-Fit)
   const triggerPrintMultiplePurchases = (purchasesList) => {
     if (!purchasesList || purchasesList.length === 0) return;
     setActivePrintBill(null);
@@ -358,9 +439,7 @@ export function BillingProvider({ children }) {
       type: 'multi_purchase',
       purchases: purchasesList
     });
-    setTimeout(() => {
-      window.print();
-    }, 250);
+    triggerA4Print('#print-container', '#printable-purchase-container', 250);
   };
 
   // Find item by code / itemNo
@@ -815,6 +894,7 @@ export function BillingProvider({ children }) {
       nextBillSeq: Math.max(1001, Number(prev.nextBillSeq || 1001) - 1)
     }));
 
+    addDeletedTombstone(`mobile_billing_deleted_gst_bills_${sellerId}`, billId);
     setGstBills(prev => prev.filter(b => b.id !== billId));
     deleteGstBillFromCloud(billId);
   };
@@ -1055,6 +1135,7 @@ export function BillingProvider({ children }) {
 
     const targetId = pur.id;
     const targetNo = pur.purchaseNo;
+    addDeletedTombstone(`mobile_billing_deleted_gst_purchases_${sellerId}`, targetId, targetNo);
     setPurchases(prev => prev.filter(p => p.id !== targetId && p.purchaseNo !== targetNo));
     deleteGstPurchaseFromCloud(sellerId, targetId, targetNo);
   };
@@ -1394,8 +1475,14 @@ export function BillingProvider({ children }) {
 
       if (parsed.settings) setSettings(parsed.settings);
       if (parsed.inventory && Array.isArray(parsed.inventory)) setInventory(parsed.inventory);
-      if (parsed.purchases && Array.isArray(parsed.purchases)) setPurchases(parsed.purchases);
-      if (parsed.gstBills && Array.isArray(parsed.gstBills)) setGstBills(parsed.gstBills);
+      if (parsed.purchases && Array.isArray(parsed.purchases)) {
+        clearDeletedTombstones(`mobile_billing_deleted_gst_purchases_${sellerId}`);
+        setPurchases(parsed.purchases);
+      }
+      if (parsed.gstBills && Array.isArray(parsed.gstBills)) {
+        clearDeletedTombstones(`mobile_billing_deleted_gst_bills_${sellerId}`);
+        setGstBills(parsed.gstBills);
+      }
 
       const billCount = Array.isArray(parsed.gstBills) ? parsed.gstBills.length : 0;
       const purCount = Array.isArray(parsed.purchases) ? parsed.purchases.length : 0;

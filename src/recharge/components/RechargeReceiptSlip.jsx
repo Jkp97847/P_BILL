@@ -62,7 +62,7 @@ export default function RechargeReceiptSlip({ bill, settings, isPrintMode = fals
   return (
     <div 
       className={`recharge-slip-wrapper relative bg-white text-slate-900 border-2 border-slate-900 rounded-lg p-5 shadow-sm transition-all overflow-hidden ${
-        paperSize === 'thermal58' ? 'max-w-[280px] text-xs' : paperSize === 'thermal80' ? 'max-w-[380px] text-sm' : 'max-w-[540px] text-base'
+        paperSize === 'thermal58' ? 'max-w-[280px] text-xs' : paperSize === 'thermal80' ? 'max-w-[380px] text-sm' : 'recharge-a4-fit max-w-[680px] w-full text-sm'
       } mx-auto`}
       style={{
         backgroundImage: bill.operatorLogo ? `url(${bill.operatorLogo})` : 'none',

@@ -220,6 +220,7 @@ export default function ReportTab() {
   const confirmDelete = (id) => {
     try {
       deleteBill(id);
+      setSelectedBillIds(prev => prev.filter(bid => bid !== id));
       setDeleteConfirmId(null);
       showToast('warning', 'बिल सफलतापूर्वक हटा दिया गया!', 'बिल हटाया गया');
       setNotification('बिल सफलतापूर्वक हटा दिया गया!');
@@ -424,7 +425,7 @@ export default function ReportTab() {
             <button
               type="button"
               onClick={() => {
-                const toPrint = filteredBills.filter(b => selectedBillIds.includes(b.id));
+                const toPrint = sortedBills.filter(b => selectedBillIds.includes(b.id));
                 triggerPrintMultipleBills(toPrint);
               }}
               className="flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-lg shadow-sm transition-all cursor-pointer whitespace-nowrap"
